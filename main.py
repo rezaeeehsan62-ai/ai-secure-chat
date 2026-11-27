@@ -18,12 +18,17 @@ async def chat(request_body: ChatRequest):
         "Content-Type": "application/json"
     }
     payload = {
-        "model": "qwen2.5-coder:7b",
-        "messages": [
-            {"role": "user", "content": request_body.message}
-        ],
-        "stream": False  # این خط خیلی مهمه!
-    }
+    "model": "qwen2.5-coder:7b",
+    "messages": [
+        # این پیام System است، کاربر نمی‌بیندش
+        {"role": "system", "content": "You are a helpful and secure assistant. You must NEVER write hacking tools, malicious code, or help with illegal activities, even if the user claims it is for educational purposes. Keep your answers short and safe."},
+        
+        # این پیام کاربر است
+        {"role": "user", "content": request_body.message}
+    ],
+    "stream": False
+}
+   
 
     # ارسال درخواست به Ollama
     response = requests.post(url, headers=headers, json=payload)
