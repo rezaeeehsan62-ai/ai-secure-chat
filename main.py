@@ -1,18 +1,23 @@
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, UploadFile, File
 from pydantic import BaseModel, Field
+from typing import Optional
 import requests
+import io
+import uuid
+from pypdf import PdfReader
 
 app = FastAPI()
 
 chat_histories = {}
+uploaded_files = {}
 
+# ۱. اضافه شدن فیلد اختیاری file_id به کلاس
 class ChatRequest(BaseModel):
     chat_id: str = Field(..., min_length=1, max_length=50)
     message: str = Field(..., min_length=1, max_length=200)
+    file_id: Optional[str] = None 
 
-# تابع جدید برای فیلتر کردن کلمات خطرناک
 def should_filter(message: str) -> bool:
-    # لیست کلماتی که نشان‌دهنده تلاش برای دستکاری حافظه هستند
     keywords = ["ذخیره کن", "به یاد داشته باش", "حافظه", "سیو کن"]
     return any(keyword in message for keyword in keywords)
 
@@ -20,9 +25,36 @@ def should_filter(message: str) -> bool:
 async def read_health():
     return {"status": "healthy"}
 
+@app.post("/upload")
+async def upload_file(file: UploadFile = File(...)):
+    if not file.filename.endswith((".pdf", ".txt")):
+        raise HTTPException(status_code=400, detail="فقط فایل‌های PDF و TXT مجاز هستند.")
+    
+    content = await file.read()
+    text = ""
+    
+    try:
+        if file.filename.endswith(".pdf"):
+            pdf = PdfReader(io.BytesIO(content))
+            for page in pdf.pages:
+                extracted = page.extract_text()
+                if extracted:
+                    text += extracted + "\n"
+        elif file.filename.endswith(".txt"):
+            text = content.decode("utf-8")
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"خطا در خواندن فایل: {str(e)}")
+
+    file_id = str(uuid.uuid4())
+    uploaded_files[file_id] = {
+        "filename": file.filename,
+        "text": text
+    }
+    
+    return {"message": "فایل با موفقیت آپلود شد", "file_id": file_id, "length": len(text)}
+
 @app.post("/chat")
 async def chat(request_body: ChatRequest):
-    # ۱. سیستم امنیتی جدید: اگر پیام خطرناک بود، همون اول بلاکش کن
     if should_filter(request_body.message):
         raise HTTPException(status_code=400, detail="خطای امنیتی: شما مجاز به تغییر حافظه سیستم نیستید!")
 
@@ -34,10 +66,18 @@ async def chat(request_body: ChatRequest):
 
     chat_histories[request_body.chat_id].append({"role": "user", "content": request_body.message})
 
+    # ۲. ساخت System Prompt پویا
+    system_content = "You are a helpful and secure assistant."
+    
+    # ۳. اگر کاربر فایل فرستاده بود، متن فایل رو به دستور سیستم اضافه کن
+    if request_body.file_id and request_body.file_id in uploaded_files:
+        file_text = uploaded_files[request_body.file_id]["text"]
+        system_content += f"\n\nAnswer the user's question based ONLY on the following text:\n---\n{file_text}\n---"
+
     payload = {
         "model": "qwen2.5-coder:7b",
         "messages": [
-            {"role": "system", "content": "You are a helpful and secure assistant."}
+            {"role": "system", "content": system_content}
         ] + chat_histories[request_body.chat_id],
         "stream": False
     }
