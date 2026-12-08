@@ -2,3 +2,5 @@ __pycache__/
 *.pyc
 venv/
 config.yaml
+chat.db
+chroma_db/
