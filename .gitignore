@@ -4,3 +4,4 @@ venv/
 config.yaml
 chat.db
 chroma_db/
+bale_bot.py
